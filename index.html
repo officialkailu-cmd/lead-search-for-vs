@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lead Search for VS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #FAFAFA; color: #18181B; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Top Navbar -->
+    <header class="bg-white border-b border-gray-200 sticky top-0 z-10">
+        <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">VS</div>
+                <div>
+                    <h1 class="text-base font-semibold text-gray-900 leading-none">Lead Search for VS</h1>
+                    <p class="text-xs text-gray-500 mt-0.5">100% Free Lead Discovery Tool</p>
+                </div>
+            </div>
+            <button onclick="exportCSV()" id="exportBtn" class="hidden text-xs font-medium px-3.5 py-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 transition">
+                Export CSV
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-6xl w-full mx-auto px-6 py-8 flex-1">
+
+        <!-- Search & Filter Box -->
+        <div class="bg-white p-5 rounded-xl border border-gray-200 shadow-sm mb-6">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div class="md:col-span-4">
+                    <label class="block text-xs font-medium text-gray-600 mb-1.5">Search Keyword</label>
+                    <input type="text" id="keywordInput" value="presentation designer"
+                        class="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-800 transition">
+                </div>
+
+                <div class="md:col-span-3">
+                    <label class="block text-xs font-medium text-gray-600 mb-1.5">Platform / Network</label>
+                    <select id="platformSelect" class="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-800 transition">
+                        <option value="all">All Social & Web</option>
+                        <option value="linkedin">LinkedIn</option>
+                        <option value="reddit">Reddit</option>
+                        <option value="twitter">X (Twitter)</option>
+                        <option value="web">Web Search</option>
+                    </select>
+                </div>
+
+                <div class="md:col-span-3">
+                    <label class="block text-xs font-medium text-gray-600 mb-1.5">Time Frame</label>
+                    <select id="timeframeSelect" class="w-full px-3.5 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-800 transition">
+                        <option value="1h">Past 1 Hour</option>
+                        <option value="2h">Past 2 Hours</option>
+                        <option value="3h">Past 3 Hours</option>
+                        <option value="6h">Past 6 Hours</option>
+                        <option value="24h" selected>Past 24 Hours</option>
+                    </select>
+                </div>
+
+                <div class="md:col-span-2">
+                    <button onclick="runSearch()" id="searchBtn"
+                        class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg transition flex items-center justify-center gap-2">
+                        <span>Search Leads</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sort Bar inside Card -->
+            <div class="mt-4 pt-3.5 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3">
+                <span class="text-xs text-gray-500">
+                    Filters out dictionary/random noise & shows relevant hiring/request leads.
+                </span>
+                <div class="flex items-center gap-2">
+                    <label for="sortSelect" class="text-xs font-medium text-gray-600">Sort by:</label>
+                    <select id="sortSelect" onchange="applyClientSort()"
+                        class="px-3 py-1.5 text-xs font-medium bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:bg-white focus:border-slate-800 transition">
+                        <option value="newest">Posted: Newest to Oldest</option>
+                        <option value="score">Best Lead Match (Score)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Status / Error Message -->
+        <div id="statusBox" class="hidden mb-6 p-4 rounded-xl text-sm"></div>
+
+        <!-- Results Header -->
+        <div id="resultsHeader" class="hidden flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-gray-800">Found Leads (<span id="leadCount">0</span>)</h2>
+            <span id="activeTimeLabel" class="text-xs text-gray-500">Past 24 Hours</span>
+        </div>
+
+        <!-- Results List -->
+        <div id="resultsContainer" class="space-y-3">
+            <div class="bg-white border border-gray-200 rounded-xl p-12 text-center">
+                <p class="text-sm font-medium text-gray-700">Ready to search leads for VS</p>
+                <p class="text-xs text-gray-400 mt-1">Select a platform and time frame (Past 1h to 24h), then click "Search Leads".</p>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-gray-200 py-4 mt-8">
+        <div class="max-w-6xl mx-auto px-6 flex items-center justify-between text-xs text-gray-500">
+            <span>Lead Search for VS</span>
+            <span>Created by Kailash</span>
+        </div>
+    </footer>
+
+    <script>
+        let currentLeads = [];
+
+        function sortLeadsArray(list, sortBy) {
+            const copy = [...list];
+            if (sortBy === 'score') {
+                copy.sort((a, b) => (b.score - a.score) || (b.timestamp - a.timestamp));
+            } else {
+                copy.sort((a, b) => (b.timestamp - a.timestamp) || (b.score - a.score));
+            }
+            return copy;
+        }
+
+        function applyClientSort() {
+            if (!currentLeads.length) return;
+            const sortBy = document.getElementById('sortSelect').value;
+            currentLeads = sortLeadsArray(currentLeads, sortBy);
+            renderLeads(currentLeads);
+        }
+
+        async function runSearch() {
+            const keyword = document.getElementById('keywordInput').value;
+            const platform = document.getElementById('platformSelect').value;
+            const timeframe = document.getElementById('timeframeSelect').value;
+            const sort_by = document.getElementById('sortSelect').value;
+
+            const btn = document.getElementById('searchBtn');
+            const statusBox = document.getElementById('statusBox');
+            const resultsContainer = document.getElementById('resultsContainer');
+            const resultsHeader = document.getElementById('resultsHeader');
+            const exportBtn = document.getElementById('exportBtn');
+
+            btn.disabled = true;
+            btn.innerHTML = `<span class="animate-pulse">Searching...</span>`;
+            statusBox.classList.add('hidden');
+            resultsContainer.innerHTML = `<div class="bg-white border border-gray-200 rounded-xl p-10 text-center text-sm text-gray-500">Searching across selected sources...</div>`;
+
+            try {
+                const res = await fetch('/api/search', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ keyword, platform, timeframe, sort_by })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.error || "Something went wrong");
+                }
+
+                currentLeads = sortLeadsArray(data.leads || [], sort_by);
+                document.getElementById('leadCount').innerText = currentLeads.length;
+                document.getElementById('activeTimeLabel').innerText = data.timeframe_label || "Past 24 Hours";
+                resultsHeader.classList.remove('hidden');
+
+                if (!currentLeads.length) {
+                    exportBtn.classList.add('hidden');
+                    resultsContainer.innerHTML = `<div class="bg-white border border-gray-200 rounded-xl p-10 text-center text-sm text-gray-500">No leads found for this exact time frame. Try "Past 24 Hours" or a broader keyword like "presentation" or "pitch deck".</div>`;
+                } else {
+                    exportBtn.classList.remove('hidden');
+                    renderLeads(currentLeads);
+                }
+
+            } catch (err) {
+                statusBox.className = "mb-6 p-4 rounded-xl text-sm bg-red-50 border border-red-200 text-red-700";
+                statusBox.innerText = err.message;
+                statusBox.classList.remove('hidden');
+                resultsContainer.innerHTML = "";
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<span>Search Leads</span>`;
+            }
+        }
+
+        function renderLeads(leads) {
+            const container = document.getElementById('resultsContainer');
+            container.innerHTML = leads.map(lead => `
+                <div class="bg-white border border-gray-200 hover:border-gray-300 rounded-xl p-5 transition flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="space-y-1.5 max-w-3xl">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-0.5 text-[11px] font-medium rounded-md bg-gray-100 text-gray-700 border border-gray-200">
+                                ${lead.platform}
+                            </span>
+                            <span class="text-xs text-gray-500">• ${lead.posted}</span>
+                            <span class="px-2 py-0.5 text-[11px] font-medium rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Match Score: ${lead.score}
+                            </span>
+                        </div>
+                        <h3 class="text-sm font-semibold text-gray-900">${lead.title}</h3>
+                        <p class="text-xs text-gray-600 leading-relaxed">${lead.snippet}</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button onclick="copyPitch()" class="px-3 py-2 text-xs font-medium text-gray-700 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-lg transition">
+                            Copy Pitch
+                        </button>
+                        <a href="${lead.link}" target="_blank" rel="noopener noreferrer"
+                           class="px-3.5 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition">
+                            Open Source ↗
+                        </a>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function copyPitch() {
+            const pitch = "Hi! Saw your post looking for a presentation designer. I specialize in high-impact executive decks & pitch presentations with quick turnaround times. Happy to share my portfolio if you're still looking!";
+            navigator.clipboard.writeText(pitch);
+            alert("Outreach pitch copied to clipboard!");
+        }
+
+        function exportCSV() {
+            if (!currentLeads.length) return;
+            const headers = ["Platform", "Posted", "Match Score", "Title", "Message", "Source Link"];
+            const rows = currentLeads.map(l => [
+                `"${l.platform}"`,
+                `"${l.posted}"`,
+                `"${l.score}"`,
+                `"${(l.title || '').replace(/"/g, '""')}"`,
+                `"${(l.snippet || '').replace(/"/g, '""')}"`,
+                `"${l.link}"`
+            ]);
+            const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", "lead_search_for_vs.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+    </script>
+</body>
+</html>
