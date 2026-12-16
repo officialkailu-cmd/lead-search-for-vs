@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import os
 import re
+from urllib.parse import urlparse
 import requests
 from flask import Flask, render_template, request, jsonify
 from flask_cors import CORS
@@ -17,33 +18,79 @@ TIMEFRAME_CONFIG = {
     "24h": {"label": "Past 24 Hours", "seconds": 86400, "ddg": "d"},
 }
 
-STRONG_INTENT_PHRASES = [
+# Client / Company buying & hiring phrases
+CLIENT_INTENT_PHRASES = [
+    "we are looking for a presentation designer",
+    "we are looking for presentation designer",
+    "we are looking for a presentation design agency",
+    "we're looking for a presentation designer",
+    "we're looking for a presentation design agency",
+    "i am looking for a presentation designer",
+    "i'm looking for a presentation designer",
+    "i am looking for a presentation design agency",
+    "i'm looking for a presentation design agency",
     "looking for a presentation designer",
     "looking for presentation designer",
     "looking for a presentation design agency",
     "looking for presentation design agency",
+    "looking for freelance presentation designer",
+    "looking for a freelance presentation designer",
+    "looking for freelance presentation designers",
     "looking for an agency to design presentations",
     "looking for someone who can design presentation",
     "looking for someone to design a presentation",
+    "looking for a pitch deck designer",
+    "looking for a pitch deck design agency",
     "need a presentation designer",
     "need a presentation design agency",
+    "need a freelance presentation designer",
     "hiring a presentation designer",
     "hiring presentation designer",
-    "looking for a pitch deck designer",
-    "need help designing a presentation",
+    "hiring freelance presentation designer",
+    "seeking a presentation designer",
+    "seeking a presentation design agency",
+    "anyone know a good presentation designer",
+    "recommendations for a presentation designer",
+    "recommendations for a presentation design agency",
+]
+
+# Software help pages, blogs, templates, courses block list
+BLOCKED_DOMAINS = [
+    "support.microsoft.com",
+    "learn.microsoft.com",
+    "microsoft.com",
+    "canva.com",
+    "slidesgo.com",
+    "slidebean.com",
+    "slidemodel.com",
+    "envato.com",
+    "coursera.org",
+    "udemy.com",
+    "youtube.com",
+    "wikipedia.org",
+    "merriam-webster.com",
+    "dictionary.com",
+    "indeed.com",
+    "glassdoor.com",
+    "naukri.com",
 ]
 
 NOISE_TERMS = [
     "dictionary", "thesaurus", "definition of", "meaning of", "grammar",
     "synonyms", "antonyms", "course syllabus", "free powerpoint templates",
+    "how to design a presentation", "powerpoint tips", "design ideas in powerpoint",
+    "download template", "tutorial", "step-by-step guide",
 ]
 
 SEEKER_PHRASES = [
     "i am a presentation designer",
     "i'm a presentation designer",
+    "i am a freelance presentation designer",
+    "i'm a freelance presentation designer",
     "open to work",
     "available for freelance",
     "check out my portfolio",
+    "hire me",
 ]
 
 
@@ -63,51 +110,6 @@ def format_age_label(ts, fallback="Recent"):
     return f"{days}d ago"
 
 
-def evaluate_lead(title, snippet, keyword, link):
-    """
-    Dictionary / random noise-ஐ நீக்கி, சாத்தியமான leads-ஐ எடுத்து score தரும்.
-    """
-    text = f"{title} {snippet}".lower()
-    clean_text = re.sub(r"\s+", " ", text)
-
-    if any(n in clean_text for n in NOISE_TERMS):
-        return False, 0
-    if any(sk in clean_text for sk in SEEKER_PHRASES):
-        return False, 0
-
-    kw = (keyword or "").lower().strip()
-    kw_words = [w for w in re.split(r"\W+", kw) if len(w) > 2]
-
-    topic_hit = (
-        "presentation" in clean_text
-        or "pitch deck" in clean_text
-        or "deck" in clean_text
-        or "slides" in clean_text
-        or (kw and kw in clean_text)
-        or (kw_words and all(w in clean_text for w in kw_words))
-    )
-    if not topic_hit:
-        return False, 0
-
-    score = 15
-
-    for phrase in STRONG_INTENT_PHRASES:
-        if phrase in clean_text:
-            score += 35
-
-    if kw and (f"looking for {kw}" in clean_text or f"looking for a {kw}" in clean_text):
-        score += 30
-
-    if any(k in clean_text for k in ["looking for", "need a", "hiring", "freelance", "agency", "someone who can", "someone to", "recommendations", "reach out"]):
-        score += 20
-
-    low_link = link.lower()
-    if any(dom in low_link for dom in ["linkedin.com", "reddit.com", "x.com", "twitter.com"]):
-        score += 10
-
-    return True, score
-
-
 def detect_platform(link):
     low = link.lower()
     if "linkedin.com" in low:
@@ -119,38 +121,147 @@ def detect_platform(link):
     return "Web"
 
 
+def matches_selected_platform(link, selected_platform):
+    """Dropdown-la select panna platform-oda domain-ah strict-ah verify pannum."""
+    detected = detect_platform(link)
+    if selected_platform == "linkedin":
+        return detected == "LinkedIn"
+    if selected_platform == "reddit":
+        return detected == "Reddit"
+    if selected_platform == "twitter":
+        return detected == "X (Twitter)"
+    if selected_platform == "web":
+        return detected == "Web"
+    return True
+
+
+def is_blocked_domain(link):
+    try:
+        host = urlparse(link).netloc.lower()
+        return any(bd in host for bd in BLOCKED_DOMAINS)
+    except Exception:
+        return False
+
+
+def evaluate_lead(title, snippet, keyword, link):
+    """
+    Software help docs / templates / job seekers ellam thalli,
+    unmai client / company hiring requests mattum pass pannum.
+    """
+    if is_blocked_domain(link):
+        return False, 0
+
+    text = f"{title} {snippet}".lower()
+    clean_text = re.sub(r"\s+", " ", text)
+
+    if any(n in clean_text for n in NOISE_TERMS):
+        return False, 0
+    if any(sk in clean_text for sk in SEEKER_PHRASES):
+        return False, 0
+
+    kw = (keyword or "").lower().strip()
+    has_presentation_context = any(
+        w in clean_text for w in ["presentation", "pitch deck", "powerpoint", "keynote", "slides", "deck"]
+    ) or (kw and kw in clean_text)
+
+    if not has_presentation_context:
+        return False, 0
+
+    score = 0
+    strong_hit = False
+
+    for phrase in CLIENT_INTENT_PHRASES:
+        if phrase in clean_text:
+            score += 40
+            strong_hit = True
+
+    if kw:
+        custom_patterns = [
+            f"looking for {kw}",
+            f"looking for a {kw}",
+            f"looking for freelance {kw}",
+            f"looking for a freelance {kw}",
+            f"we are looking for {kw}",
+            f"we are looking for a {kw}",
+            f"need a {kw}",
+            f"hiring a {kw}",
+            f"hiring {kw}",
+        ]
+        if any(cp in clean_text for cp in custom_patterns):
+            score += 35
+            strong_hit = True
+
+    # Client-style intent structure check: ("looking for" / "need" / "hiring" / "seeking") + ("designer" / "agency" / "freelance")
+    has_request_verb = any(
+        v in clean_text for v in ["looking for", "we need", "i need", "need a", "hiring", "seeking", "anyone know", "recommendations for"]
+    )
+    has_service_target = any(
+        t in clean_text for t in ["designer", "designers", "design agency", "agency", "freelance", "freelancer", "someone who can", "someone to design"]
+    )
+
+    if has_request_verb and has_service_target:
+        score += 25
+        strong_hit = True
+
+    if not strong_hit:
+        return False, 0
+
+    low_link = link.lower()
+    if "linkedin.com" in low_link:
+        score += 15
+    elif "reddit.com" in low_link or "x.com" in low_link or "twitter.com" in low_link:
+        score += 10
+
+    return True, score
+
+
 def build_queries(keyword, platform):
     kw = (keyword or "presentation designer").strip() or "presentation designer"
-    broad_query = f'{kw} ("looking for" OR "need a" OR hiring OR agency)'
-    exact_query = f'"{kw}" ("looking for a presentation designer" OR "looking for an agency to design presentations" OR "looking for someone who can design presentation")'
+
+    client_phrases_q = (
+        '("looking for a presentation designer" OR '
+        '"looking for a presentation design agency" OR '
+        '"freelance presentation designer" OR '
+        '"freelance presentation designers" OR '
+        '"need a presentation designer" OR '
+        '"hiring a presentation designer" OR '
+        '"pitch deck designer")'
+    )
+
+    if kw.lower() not in ("presentation designer", "presentation"):
+        client_phrases_q = (
+            f'("looking for {kw}" OR "looking for a {kw}" OR "freelance {kw}" OR "need a {kw}" OR "hiring {kw}" OR {client_phrases_q})'
+        )
+
+    exclude_sites = "-site:microsoft.com -site:canva.com -site:slidesgo.com -site:coursera.org -site:udemy.com -dictionary"
 
     if platform == "linkedin":
         return [
-            f'site:linkedin.com/posts {broad_query}',
-            f'site:linkedin.com {exact_query}',
+            f'site:linkedin.com/posts {client_phrases_q}',
+            f'site:linkedin.com/feed/update {client_phrases_q}',
+            f'site:linkedin.com "looking for" "{kw}"',
         ]
     if platform == "reddit":
         return [
-            f'site:reddit.com {broad_query}',
-            f'site:reddit.com {exact_query}',
+            f'site:reddit.com {client_phrases_q}',
+            f'site:reddit.com "looking for" "{kw}"',
         ]
     if platform == "twitter":
         return [
-            f'(site:x.com OR site:twitter.com) {broad_query}',
-            f'(site:x.com OR site:twitter.com) {exact_query}',
+            f'(site:x.com OR site:twitter.com) {client_phrases_q}',
+            f'(site:x.com OR site:twitter.com) "looking for" "{kw}"',
         ]
     if platform == "web":
         return [
-            f'{broad_query} -site:linkedin.com -site:reddit.com -site:x.com -site:twitter.com',
-            f'{exact_query} -site:linkedin.com -site:reddit.com -site:x.com -site:twitter.com',
+            f'{client_phrases_q} -site:linkedin.com -site:reddit.com -site:x.com -site:twitter.com {exclude_sites}',
         ]
 
-    # "all" -> LinkedIn, Reddit, X, Web அனைத்திலும் தேடும்
+    # "all" -> LinkedIn, Reddit, X, and clean Web
     return [
-        f'site:linkedin.com/posts {broad_query}',
-        f'site:reddit.com {broad_query}',
-        f'(site:x.com OR site:twitter.com) {broad_query}',
-        exact_query,
+        f'site:linkedin.com/posts {client_phrases_q}',
+        f'site:reddit.com {client_phrases_q}',
+        f'(site:x.com OR site:twitter.com) {client_phrases_q}',
+        f'{client_phrases_q} {exclude_sites}',
     ]
 
 
@@ -160,12 +271,12 @@ def fetch_reddit_recent(keyword, max_age_seconds):
     try:
         url = "https://www.reddit.com/search.json"
         params = {
-            "q": f'{keyword} ("looking for" OR "need a" OR hiring OR agency)',
+            "q": f'"{keyword}" ("looking for" OR "need a" OR hiring OR agency OR freelance)',
             "sort": "new",
             "t": "day",
-            "limit": 20,
+            "limit": 25,
         }
-        headers = {"User-Agent": "LeadSearchForVS/1.0"}
+        headers = {"User-Agent": "LeadSearchForVS/2.0"}
         res = requests.get(url, params=params, headers=headers, timeout=10)
         if res.ok:
             for child in res.json().get("data", {}).get("children", []):
@@ -181,7 +292,7 @@ def fetch_reddit_recent(keyword, max_age_seconds):
                 items.append({
                     "platform": "Reddit",
                     "title": d.get("title", ""),
-                    "snippet": (d.get("selftext") or d.get("title") or "")[:280],
+                    "snippet": (d.get("selftext") or d.get("title") or "")[:300],
                     "link": link,
                     "timestamp": ts,
                     "posted": format_age_label(ts, "Last 24h"),
@@ -215,11 +326,16 @@ def search_leads():
         with DDGS() as ddgs:
             for q in queries:
                 try:
-                    results = list(ddgs.text(q, timelimit=tf_cfg["ddg"], max_results=15))
+                    results = list(ddgs.text(q, timelimit=tf_cfg["ddg"], max_results=20))
                 except Exception:
                     results = []
                 for item in results:
-                    link = item.get("href", "")
+                    link = (item.get("href") or "").strip()
+                    if not link:
+                        continue
+                    # Strict platform check BEFORE further processing
+                    if not matches_selected_platform(link, platform):
+                        continue
                     raw_items.append({
                         "platform": detect_platform(link),
                         "title": item.get("title", ""),
@@ -230,7 +346,9 @@ def search_leads():
                     })
 
         if platform in ("all", "reddit"):
-            raw_items.extend(fetch_reddit_recent(keyword, max_age_sec))
+            for r_item in fetch_reddit_recent(keyword, max_age_sec):
+                if matches_selected_platform(r_item["link"], platform):
+                    raw_items.append(r_item)
 
         seen_links = set()
         leads = []
@@ -238,6 +356,9 @@ def search_leads():
         for item in raw_items:
             link = (item.get("link") or "").strip()
             if not link or link in seen_links:
+                continue
+
+            if not matches_selected_platform(link, platform):
                 continue
 
             ts = item.get("timestamp")
